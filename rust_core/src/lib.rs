@@ -203,10 +203,10 @@ mod tests {
     #[test]
     fn sealed_meta_unseals() {
         let eng = JokerEngine::new(None);
-        assert_eq!(eng.get_sealed_meta(1), "https://jokergems.com/privacy-policy.html");
-        assert_eq!(eng.get_sealed_meta(2), "https://jokergems.com/support.html");
+        assert_eq!(eng.get_sealed_meta(1), "https://jokkergems.com/privacy-policy.html");
+        assert_eq!(eng.get_sealed_meta(2), "https://jokkergems.com/support.html");
         assert_eq!(eng.get_sealed_meta(3), "com.studio.jokergems");
-        assert_eq!(eng.get_sealed_meta(6), "Joker Gems");
+        assert_eq!(eng.get_sealed_meta(6), "Joker Gems!");
     }
 
     #[test]

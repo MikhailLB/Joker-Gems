@@ -38,7 +38,7 @@ xcodebuild -create-xcframework \
     -output "${OUT_FW}"
 
 echo "==> Auditing compiled arm64 binary for plaintext secret leaks..."
-LEAKS=$(strings "${TARGET_DIR}/aarch64-apple-ios/release/libjoker_core.a" | grep -E "jokergems\.com|privacy-policy|support\.html|com\.studio\.jokergems|JKR-GEMS|Jewel Match Board" || true)
+LEAKS=$(strings "${TARGET_DIR}/aarch64-apple-ios/release/libjoker_core.a" | grep -E "jokk?ergems\.com|6842202381|privacy-policy|support\.html|com\.studio\.jokergems|JKR-GEMS|Jewel Match Board" || true)
 if [ -n "${LEAKS}" ]; then
     echo "ERROR: Found leaked plaintext strings in binary:"
     echo "${LEAKS}"

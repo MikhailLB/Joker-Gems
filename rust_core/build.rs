@@ -197,12 +197,12 @@ fn main() {
     writeln!(f, "];").unwrap();
 
     // 1. App identity & links
-    write_blob(&mut f, "BLOB_PRIVACY_URL", 0x11A2_3301, b"https://jokergems.com/privacy-policy.html", k_a, k_b, &sbox);
-    write_blob(&mut f, "BLOB_SUPPORT_URL", 0x11A2_3302, b"https://jokergems.com/support.html", k_a, k_b, &sbox);
+    write_blob(&mut f, "BLOB_PRIVACY_URL", 0x11A2_3301, b"https://jokkergems.com/privacy-policy.html", k_a, k_b, &sbox);
+    write_blob(&mut f, "BLOB_SUPPORT_URL", 0x11A2_3302, b"https://jokkergems.com/support.html", k_a, k_b, &sbox);
     write_blob(&mut f, "BLOB_BUNDLE_ID", 0x11A2_3303, b"com.studio.jokergems", k_a, k_b, &sbox);
     write_blob(&mut f, "BLOB_SKU", 0x11A2_3304, b"com.studio.jokergems", k_a, k_b, &sbox);
-    write_blob(&mut f, "BLOB_APPLE_ID", 0x11A2_3305, b"0000000000", k_a, k_b, &sbox);
-    write_blob(&mut f, "BLOB_APP_NAME", 0x11A2_3306, b"Joker Gems", k_a, k_b, &sbox);
+    write_blob(&mut f, "BLOB_APPLE_ID", 0x11A2_3305, b"6842202381", k_a, k_b, &sbox);
+    write_blob(&mut f, "BLOB_APP_NAME", 0x11A2_3306, b"Joker Gems!", k_a, k_b, &sbox);
     write_blob(&mut f, "BLOB_APP_SUBTITLE", 0x11A2_3307, b"Jewel Match Board Puzzle", k_a, k_b, &sbox);
     write_blob(&mut f, "BLOB_STATE_SALT", 0x11A2_3308, b"JKR-GEMS-2026-HARLEQUIN-SEAL-V1", k_a, k_b, &sbox);
 
