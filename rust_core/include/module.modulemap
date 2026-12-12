@@ -1,0 +1,4 @@
+module JokerCore {
+    header "joker_core.h"
+    export *
+}

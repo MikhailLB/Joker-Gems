@@ -1,0 +1,12 @@
+{
+  "images": [
+    {
+      "filename": "btn_next_level.png",
+      "idiom": "universal"
+    }
+  ],
+  "info": {
+    "author": "xcode",
+    "version": 1
+  }
+}
