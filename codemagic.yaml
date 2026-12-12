@@ -9,7 +9,7 @@ workflows:
     instance_type: mac_mini_m2
 
     integrations:
-      app_store_connect: "CodeMagic"   # name of the key in Codemagic → Integrations
+      app_store_connect: "Joker Gems!"   # name of the key in Codemagic → Integrations (Key ID 4D7T957633)
 
     environment:
       groups:
