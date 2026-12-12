@@ -14,6 +14,12 @@ struct GameView: View {
                 } else {
                     portraitLayout(geo.size)
                 }
+                if let stage = app.stageBanner {
+                    StageBanner(stage: stage)
+                        .transition(.scale(scale: 0.4).combined(with: .opacity))
+                        .allowsHitTesting(false)
+                        .zIndex(4)
+                }
                 if app.paused {
                     PauseOverlay().transition(.opacity).zIndex(5)
                 }
@@ -67,7 +73,7 @@ struct GameView: View {
                 withAnimation { app.paused = true }
             }
             Spacer()
-            OutlinedText(text: loc.tf("game_level_fmt", app.hud?.level ?? 1), size: 24)
+            OutlinedText(text: app.hud?.isEndless == true ? loc.t("game_endless_title") : loc.tf("game_level_fmt", app.hud?.level ?? 1), size: 24)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
                 .layoutPriority(1)
@@ -84,8 +90,16 @@ struct HudPanel: View {
     let compact: Bool
 
     var body: some View {
+        if let endless = app.hud?.endless {
+            EndlessHud(endless: endless, score: app.hud?.score ?? 0)
+        } else {
+            campaignHud
+        }
+    }
+
+    private var campaignHud: some View {
         let hud = app.hud
-        Panel(padding: 12) {
+        return Panel(padding: 12) {
             VStack(spacing: 10) {
                 HStack(alignment: .center, spacing: 14) {
                     VStack(spacing: 0) {
@@ -119,6 +133,113 @@ struct HudPanel: View {
                 ScoreStarsBar(score: hud?.score ?? 0, thresholds: hud?.thresholds ?? [1, 2, 3])
             }
         }
+    }
+}
+
+struct EndlessHud: View {
+    @EnvironmentObject var app: AppState
+    @EnvironmentObject var loc: LocalizationManager
+    let endless: EndlessDTO
+    let score: Int
+    @State private var popup: (id: Int, ms: Int)?
+
+    var body: some View {
+        let timeMs = app.endlessTimeMs
+        let low = timeMs < 10_000
+        let span = max(1, endless.stageTo - endless.stageFrom)
+        Panel(padding: 12) {
+            VStack(spacing: 9) {
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(spacing: 0) {
+                        Text(String(format: "%.1f", Double(timeMs) / 1000))
+                            .font(.system(size: 32, weight: .black, design: .rounded))
+                            .foregroundStyle(LinearGradient(colors: [.white, low ? .red : .jgCyan], startPoint: .top, endPoint: .bottom))
+                            .monospacedDigit()
+                        Text(loc.t("game_time"))
+                            .font(.system(size: 11, weight: .heavy, design: .rounded))
+                            .foregroundColor(.white.opacity(0.8))
+                            .textCase(.uppercase)
+                    }
+                    .frame(minWidth: 84)
+                    .padding(.vertical, 4)
+                    .background(RoundedRectangle(cornerRadius: 14).fill(Color.black.opacity(0.35)))
+                    .overlay(alignment: .top) {
+                        if let popup {
+                            Text(String(format: "+%.1fs", Double(popup.ms) / 1000))
+                                .font(.system(size: 18, weight: .black, design: .rounded))
+                                .foregroundColor(.green)
+                                .shadow(color: .black, radius: 2)
+                                .id(popup.id)
+                                .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity), removal: .opacity))
+                                .offset(y: -20)
+                        }
+                    }
+
+                    VStack(spacing: 5) {
+                        HStack {
+                            Text(loc.tf("game_stage_fmt", endless.stage))
+                                .font(.system(size: 16, weight: .black, design: .rounded))
+                                .foregroundColor(.jgGold)
+                            Spacer()
+                            Text(loc.tf("game_time_bonus_fmt", endless.gainPct))
+                                .font(.system(size: 11, weight: .heavy, design: .rounded))
+                                .foregroundColor(.white.opacity(0.75))
+                        }
+                        ProgressBarView(value: Double(timeMs) / Double(max(1, endless.timeMaxMs)), height: 12,
+                                        colors: low ? [.red, .orange] : [.jgCyan, .green])
+                        HStack {
+                            Text(loc.tf("game_best_fmt", max(endless.best, score).formatted()))
+                                .font(.system(size: 11, weight: .heavy, design: .rounded))
+                                .foregroundColor(score > endless.best && endless.best > 0 ? .jgGold : .white.opacity(0.75))
+                            Spacer()
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                VStack(spacing: 4) {
+                    HStack {
+                        Text(loc.t("game_score"))
+                            .font(.system(size: 12, weight: .heavy, design: .rounded))
+                            .foregroundColor(.white.opacity(0.8))
+                        Spacer()
+                        Text(score.formatted())
+                            .font(.system(size: 16, weight: .black, design: .rounded))
+                            .foregroundColor(.jgGold)
+                            .monospacedDigit()
+                    }
+                    ProgressBarView(value: Double(score - endless.stageFrom) / Double(span), height: 10)
+                }
+            }
+        }
+        .animation(.easeOut(duration: 0.3), value: score)
+        .onChange(of: app.timeGain.id) { _ in
+            let gain = app.timeGain
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.6)) { popup = gain }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) {
+                if popup?.id == gain.id {
+                    withAnimation(.easeOut(duration: 0.3)) { popup = nil }
+                }
+            }
+        }
+    }
+}
+
+struct StageBanner: View {
+    @EnvironmentObject var loc: LocalizationManager
+    let stage: Int
+
+    var body: some View {
+        VStack(spacing: 4) {
+            OutlinedText(text: loc.tf("game_stage_fmt", stage), size: 44)
+            Text(loc.t("game_stage_up"))
+                .font(.system(size: 16, weight: .heavy, design: .rounded))
+                .foregroundColor(.white)
+        }
+        .padding(.horizontal, 28)
+        .padding(.vertical, 14)
+        .background(Capsule().fill(Color.jgPurpleDeep.opacity(0.88)))
+        .overlay(Capsule().stroke(Color.jgGold, lineWidth: 3))
+        .shadow(color: .jgMagenta.opacity(0.7), radius: 20)
     }
 }
 
@@ -167,7 +288,8 @@ struct BoosterBar: View {
         HStack(spacing: 22) {
             BoosterButton(image: "booster_hammer", kind: 0, active: app.hammerArmed) { app.tapHammer() }
             BoosterButton(image: "booster_shuffle", kind: 1, active: false) { app.tapShuffle() }
-            BoosterButton(image: "booster_moves", kind: 2, active: false) { app.tapExtraMoves() }
+            BoosterButton(image: "booster_moves", kind: 2, active: false,
+                          faceLabel: app.hud?.isEndless == true ? "+\(app.state?.timeBoosterSec ?? 10)s" : nil) { app.tapExtraMoves() }
         }
     }
 }
@@ -177,6 +299,8 @@ struct BoosterButton: View {
     let image: String
     let kind: Int
     let active: Bool
+    /// Replaces the number baked into the artwork (the +moves booster grants time in Endless).
+    var faceLabel: String? = nil
     let action: () -> Void
     @State private var glow = false
 
@@ -190,6 +314,20 @@ struct BoosterButton: View {
                 .resizable()
                 .scaledToFit()
                 .frame(width: 64, height: 64)
+                .overlay {
+                    if let faceLabel {
+                        Circle()
+                            .fill(RadialGradient(colors: [Color(red: 0.55, green: 0.2, blue: 0.85), .jgPurpleDeep], center: .center, startRadius: 1, endRadius: 24))
+                            .frame(width: 46, height: 46)
+                            .overlay(
+                                Text(faceLabel)
+                                    .font(.system(size: 17, weight: .black, design: .rounded))
+                                    .foregroundStyle(LinearGradient(colors: [.white, .jgGold], startPoint: .top, endPoint: .bottom))
+                                    .minimumScaleFactor(0.6)
+                                    .padding(3)
+                            )
+                    }
+                }
                 .shadow(color: active ? .jgGold : .black.opacity(0.5), radius: active ? 14 : 4)
                 .scaleEffect(active && glow ? 1.08 : 1)
                 .overlay(alignment: .bottomTrailing) {
@@ -267,14 +405,26 @@ struct ResultOverlay: View {
             ZStack {
                 Color.black.opacity(0.62).ignoresSafeArea()
                 VStack(spacing: landscape ? 6 : 14) {
-                    Image(info.won ? "banner_success" : "banner_defeat")
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: min(geo.size.width * 0.86, landscape ? 340 : 420))
+                    if info.endless {
+                        VStack(spacing: 2) {
+                            Image(systemName: "hourglass")
+                                .font(.system(size: landscape ? 34 : 48, weight: .black))
+                                .foregroundStyle(LinearGradient(colors: [.white, .jgGold], startPoint: .top, endPoint: .bottom))
+                            OutlinedText(text: loc.t("result_time_up"), size: landscape ? 34 : 44)
+                        }
                         .scaleEffect(appear ? 1 : 0.4)
+                    } else {
+                        Image(info.won ? "banner_success" : "banner_defeat")
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: min(geo.size.width * 0.86, landscape ? 340 : 420))
+                            .scaleEffect(appear ? 1 : 0.4)
+                    }
                     Panel(padding: landscape ? 12 : 18) {
                         VStack(spacing: landscape ? 8 : 12) {
-                            if info.won {
+                            if info.endless {
+                                endlessBody(landscape: landscape)
+                            } else if info.won {
                                 StarsRow(count: shownStars, size: landscape ? 40 : 54, spacing: 8)
                                 if info.newBest {
                                     Text(loc.t("result_new_best"))
@@ -287,11 +437,13 @@ struct ResultOverlay: View {
                                     .foregroundColor(.white)
                                     .multilineTextAlignment(.center)
                             }
-                            row(loc.t("game_score"), value: info.score.formatted())
+                            if !info.endless {
+                                row(loc.t("game_score"), value: info.score.formatted())
+                            }
                             if info.finale > 0 {
                                 row(loc.t("result_finale"), value: "+\(info.finale.formatted())")
                             }
-                            if info.won {
+                            if info.won || info.endless {
                                 HStack {
                                     Text(loc.t("result_reward")).foregroundColor(.white.opacity(0.85))
                                     Spacer()
@@ -335,9 +487,34 @@ struct ResultOverlay: View {
     }
 
     @ViewBuilder
+    private func endlessBody(landscape: Bool) -> some View {
+        Text(info.score.formatted())
+            .font(.system(size: landscape ? 34 : 44, weight: .black, design: .rounded))
+            .foregroundStyle(LinearGradient(colors: [.white, .jgGold], startPoint: .top, endPoint: .bottom))
+            .monospacedDigit()
+        if info.newBest {
+            Text(loc.t("result_new_record"))
+                .font(.system(size: 15, weight: .black, design: .rounded))
+                .foregroundColor(.jgGold)
+        } else if info.recordRank > 0 {
+            Text(loc.tf("result_record_place_fmt", info.recordRank))
+                .font(.system(size: 14, weight: .heavy, design: .rounded))
+                .foregroundColor(.jgCyan)
+        }
+        row(loc.t("result_stage"), value: "\(info.stage)")
+        row(loc.t("result_best"), value: (app.state?.stats.endlessBest ?? info.score).formatted())
+    }
+
+    @ViewBuilder
     private func buttons(landscape: Bool) -> some View {
         let h: CGFloat = landscape ? 44 : 52
-        if info.won {
+        if info.endless {
+            PillButton(title: loc.t("result_play_again"), height: h + 4) { app.restart() }
+            HStack(spacing: 10) {
+                RoundIconButton(systemName: "trophy.fill", size: h) { app.go(.records) }
+                ImageButton(name: "btn_menu", height: h) { app.go(.menu) }
+            }
+        } else if info.won {
             if info.level < (app.state?.levels.count ?? 30) {
                 ImageButton(name: "btn_next_level", height: h + 6) { app.nextLevel() }
             }
@@ -411,6 +588,8 @@ struct TutorialRule {
         TutorialRule(key: "tutorial_bomb", icon: AnyView(gem(5).overlay(Circle().stroke(Color.jgGold, lineWidth: 3)))),
         TutorialRule(key: "tutorial_joker", icon: AnyView(Image("joker_gem").resizable().scaledToFit())),
         TutorialRule(key: "tutorial_ice", icon: AnyView(GoalIcon(kind: GemKind.iceGoal, size: 40))),
+        TutorialRule(key: "tutorial_specials_goal", icon: AnyView(GoalIcon(kind: GemKind.specialsGoal, size: 40))),
+        TutorialRule(key: "tutorial_endless", icon: AnyView(Image(systemName: "hourglass").font(.system(size: 30, weight: .black)).foregroundColor(.jgGold))),
         TutorialRule(key: "tutorial_goals", icon: AnyView(Image("icon_star").resizable().scaledToFit())),
         TutorialRule(key: "tutorial_boosters", icon: AnyView(Image("booster_hammer").resizable().scaledToFit())),
     ]

@@ -213,6 +213,11 @@ struct GoalIcon: View {
                 .overlay(Image(systemName: "snowflake").font(.system(size: size * 0.55, weight: .bold)).foregroundColor(.white))
                 .frame(width: size * 0.86, height: size * 0.86)
                 .frame(width: size, height: size)
+        } else if kind == GemKind.specialsGoal {
+            Image("gem_4").resizable().scaledToFit()
+                .overlay(Rectangle().fill(.white.opacity(0.9)).frame(height: size * 0.12))
+                .overlay(Image(systemName: "sparkles").font(.system(size: size * 0.4, weight: .black)).foregroundColor(.jgGold).offset(x: size * 0.3, y: -size * 0.3))
+                .frame(width: size, height: size)
         } else {
             Image(GemKind.assetName(kind)).resizable().scaledToFit().frame(width: size, height: size)
         }

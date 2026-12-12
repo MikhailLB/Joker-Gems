@@ -46,6 +46,7 @@ pub struct Step {
     pub falls: Vec<(usize, usize)>,
     pub spawns: Vec<(usize, u8, u8, u8)>,
     pub ice_hits: Vec<(usize, u8)>,
+    pub group_sizes: Vec<u32>,
     pub collected: [u32; 8],
     pub ice_cleared: u32,
     pub specials_made: u32,
@@ -158,6 +159,15 @@ impl Board {
             board.reshuffle(rng);
         }
         board
+    }
+
+    /// Changes which gem kinds refill the board; gems already on the board stay.
+    pub fn set_palette(&mut self, colors: &[u8], all_weights: &[u32]) {
+        self.colors = colors.to_vec();
+        self.weights = colors
+            .iter()
+            .map(|&k| all_weights.get(k as usize).copied().unwrap_or(1000).max(1))
+            .collect();
     }
 
     fn random_kind(&self, rng: &mut GemRng) -> u8 {
@@ -392,6 +402,7 @@ impl Board {
             let mut creates = Vec::new();
             for g in &groups {
                 seeds.extend_from_slice(&g.cells);
+                step.group_sizes.push(g.cells.len() as u32);
                 let sp = g.special();
                 if sp != SP_NONE {
                     let pos = g.anchor(swap);

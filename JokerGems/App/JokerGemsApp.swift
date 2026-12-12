@@ -29,6 +29,7 @@ struct JokerGemsApp: App {
 struct RootView: View {
     @EnvironmentObject var app: AppState
     @EnvironmentObject var loc: LocalizationManager
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         ZStack {
@@ -40,6 +41,7 @@ struct RootView: View {
             case .shop: ShopView().transition(.opacity)
             case .info: InfoView().transition(.opacity)
             case .settings: SettingsView().transition(.opacity)
+            case .records: RecordsView().transition(.opacity)
             }
             if let toast = app.toast {
                 VStack {
@@ -52,5 +54,8 @@ struct RootView: View {
             }
         }
         .onChange(of: loc.language) { _ in app.languageChanged() }
+        .onChange(of: scenePhase) { phase in
+            if phase != .active { app.appBecameInactive() }
+        }
     }
 }

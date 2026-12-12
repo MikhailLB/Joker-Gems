@@ -3,11 +3,14 @@ import SwiftUI
 @MainActor
 final class AppState: ObservableObject {
     enum Screen: Equatable {
-        case loading, menu, levels, game, shop, info, settings
+        case loading, menu, levels, game, shop, info, settings, records
     }
 
     struct ResultInfo: Equatable {
         let won: Bool
+        let endless: Bool
+        let stage: Int
+        let recordRank: Int
         let level: Int
         let stars: Int
         let score: Int
@@ -39,6 +42,11 @@ final class AppState: ObservableObject {
     }
     @Published var toast: String?
     @Published var busy = false
+    /// Endless timer shown in the HUD; driven by `timerTask`, authoritative value lives in Rust.
+    @Published private(set) var endlessTimeMs = 0
+    /// Last "+X.Xs" bonus, bumped with a fresh id so the HUD can animate each gain.
+    @Published private(set) var timeGain: (id: Int, ms: Int) = (0, 0)
+    @Published private(set) var stageBanner: Int?
 
     let bridge = RustBridge()
     let scene = BoardScene(size: CGSize(width: 360, height: 360))
@@ -48,6 +56,7 @@ final class AppState: ObservableObject {
 
     private var hintTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
+    private var timerTask: Task<Void, Never>?
     private var loadingStarted = false
 
     init(sound: SoundHapticsManager, loc: LocalizationManager) {
@@ -95,8 +104,15 @@ final class AppState: ObservableObject {
             }
             return
         }
+        if args.contains("-jgEndless") {
+            startEndless()
+            if args.contains("-jgAutoplay") {
+                autoplay()
+            }
+            return
+        }
         if let idx = args.firstIndex(of: "-jgScreen"), idx + 1 < args.count {
-            let targets: [String: Screen] = ["levels": .levels, "shop": .shop, "info": .info, "settings": .settings]
+            let targets: [String: Screen] = ["levels": .levels, "shop": .shop, "info": .info, "settings": .settings, "records": .records]
             go(targets[args[idx + 1]] ?? .menu)
             return
         }
@@ -109,9 +125,16 @@ final class AppState: ObservableObject {
         Task { [weak self] in
             try? await Task.sleep(nanoseconds: 1_200_000_000)
             self?.dismissTutorial()
+            let started = Date()
+            let leaveAfter = ProcessInfo.processInfo.arguments.contains("-jgThenRecords") ? 8.0 : .infinity
             while let self, self.screen == .game {
+                if Date().timeIntervalSince(started) > leaveAfter {
+                    self.go(.records)
+                    return
+                }
                 try? await Task.sleep(nanoseconds: 450_000_000)
                 if let result = self.result {
+                    if result.endless { return }
                     try? await Task.sleep(nanoseconds: 2_500_000_000)
                     if result.won { self.nextLevel() } else { self.restart() }
                     continue
@@ -126,6 +149,8 @@ final class AppState: ObservableObject {
     func go(_ target: Screen) {
         if screen == .game, target != .game {
             hintTask?.cancel()
+            timerTask?.cancel()
+            stageBanner = nil
             state = bridge.quitLevel()
             hud = nil
             result = nil
@@ -160,6 +185,7 @@ final class AppState: ObservableObject {
         case "max_tier": return loc.t("err_max_tier")
         case "locked": return loc.t("err_locked")
         case "no_booster": return loc.t("err_no_booster")
+        case "claimed": return loc.t("err_claimed")
         default: return loc.t("err_generic")
         }
     }
@@ -167,7 +193,15 @@ final class AppState: ObservableObject {
     // MARK: - Level flow
 
     func startLevel(_ n: Int) {
-        guard let s = apply(bridge.startLevel(n)) else { return }
+        begin(bridge.startLevel(n))
+    }
+
+    func startEndless() {
+        begin(bridge.startEndless())
+    }
+
+    private func begin(_ new: GameStateDTO?) {
+        guard let s = apply(new) else { return }
         guard s.events.ok, let session = s.session else {
             showToast(errorText(s.events.error))
             return
@@ -176,6 +210,8 @@ final class AppState: ObservableObject {
         result = nil
         paused = false
         hammerArmed = false
+        stageBanner = nil
+        endlessTimeMs = session.endless?.timeLeftMs ?? 0
         scene.load(cells: session.cells, theme: themeId, intro: true)
         if !s.events.lucky.isEmpty {
             scene.highlight(s.events.lucky)
@@ -185,11 +221,53 @@ final class AppState: ObservableObject {
             showTutorial = true
         }
         scheduleHint()
+        if session.isEndless {
+            runTimer()
+        } else {
+            timerTask?.cancel()
+        }
     }
 
     func restart() {
-        guard let level = hud?.level else { return }
-        startLevel(level)
+        guard let h = hud else { return }
+        if h.isEndless { startEndless() } else { startLevel(h.level) }
+    }
+
+    // MARK: - Endless timer
+
+    private var timerRunning: Bool {
+        screen == .game && hud?.isEndless == true && hud?.isPlaying == true
+            && !paused && !showTutorial && !busy && result == nil
+    }
+
+    private func runTimer() {
+        timerTask?.cancel()
+        timerTask = Task { [weak self] in
+            var last = Date()
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                guard let self, !Task.isCancelled else { return }
+                let now = Date()
+                defer { last = now }
+                guard self.timerRunning else { continue }
+                let elapsed = Int(now.timeIntervalSince(last) * 1000)
+                guard let tick = self.bridge.tick(elapsedMs: elapsed) else { continue }
+                self.endlessTimeMs = tick.timeLeftMs
+                if tick.ended {
+                    self.endlessTimeUp()
+                    return
+                }
+            }
+        }
+    }
+
+    private func endlessTimeUp() {
+        hintTask?.cancel()
+        scene.clearHint()
+        hammerArmed = false
+        guard let s = apply(bridge.syncState()), let session = s.session else { return }
+        hud = session
+        settle(s)
     }
 
     func nextLevel() {
@@ -247,8 +325,25 @@ final class AppState: ObservableObject {
                 self.hud = session
                 self.shownCoins = s.coins
             }
+            self.applyEndless(s.events, session: session)
             self.refreshInput()
             self.settle(s)
+        }
+    }
+
+    private func applyEndless(_ e: EventsDTO, session: SessionDTO) {
+        guard let endless = session.endless else { return }
+        endlessTimeMs = endless.timeLeftMs
+        if e.timeGainMs > 0 {
+            timeGain = (timeGain.id + 1, e.timeGainMs)
+        }
+        if e.stageUp {
+            sound.playWin()
+            withAnimation(.spring(response: 0.4, dampingFraction: 0.7)) { stageBanner = endless.stage }
+            Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 1_600_000_000)
+                withAnimation(.easeOut(duration: 0.3)) { self?.stageBanner = nil }
+            }
         }
     }
 
@@ -256,7 +351,8 @@ final class AppState: ObservableObject {
         let e = s.events
         guard let session = s.session else { return }
         if e.wonNow || e.lostNow {
-            let info = ResultInfo(won: e.wonNow, level: session.level, stars: e.stars, score: session.score, reward: e.reward,
+            let info = ResultInfo(won: e.wonNow, endless: e.endlessOver, stage: session.endless?.stage ?? 0, recordRank: e.recordRank,
+                                  level: session.level, stars: e.stars, score: session.score, reward: e.reward,
                                   xp: e.xpGain, rankedUp: e.rankedUp, rankReward: e.rankReward, newBest: e.newBest, finale: e.finaleBonus)
             Task { [weak self] in
                 try? await Task.sleep(nanoseconds: 350_000_000)
@@ -329,15 +425,35 @@ final class AppState: ObservableObject {
     }
 
     func tapExtraMoves() {
-        guard !busy, let h = hud, !h.isWon, ensureBooster(2) else { return }
+        guard !busy, let h = hud, !h.isWon, !(h.isEndless && !h.isPlaying), ensureBooster(2) else { return }
         guard let s = apply(bridge.extraMoves()), s.events.ok, let session = s.session else { return }
         sound.playCoins()
         withAnimation(.spring(response: 0.4, dampingFraction: 0.7)) {
             hud = session
             result = nil
         }
+        applyEndless(s.events, session: session)
         scene.sync(session.cells)
         scheduleHint()
+    }
+
+    // MARK: - Achievements
+
+    func claimAchievement(_ id: Int) {
+        guard let s = apply(bridge.claimAchievement(id)) else { return }
+        if s.events.ok {
+            sound.playCoins()
+            showToast(String(format: loc.t("ach_claimed"), s.events.reward))
+        } else {
+            showToast(errorText(s.events.error))
+        }
+    }
+
+    /// Pauses an active game when the app leaves the foreground so the endless clock cannot run out unseen.
+    func appBecameInactive() {
+        if screen == .game, hud?.isPlaying == true, result == nil {
+            paused = true
+        }
     }
 
     // MARK: - Shop & settings

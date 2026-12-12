@@ -1,7 +1,57 @@
 use crate::crypto::{unseal_string, unseal_u32_vec, unseal_u64_vec, vault};
 
 pub const GOAL_ICE: u8 = 8;
+pub const GOAL_SPECIALS: u8 = 9;
 pub const GOAL_NONE: u8 = 255;
+
+#[derive(Clone, Copy, Debug)]
+pub struct EndlessConfig {
+    pub start_ms: u64,
+    pub max_ms: u64,
+    pub per_match_ms: u64,
+    pub per_extra_gem_ms: u64,
+    pub special_ms: u64,
+    pub joker_ms: u64,
+    pub cascade_ms: u64,
+    pub stage_base: u64,
+    pub decay_pct: u64,
+    pub min_gain_pct: u64,
+    pub booster_time_ms: u64,
+    pub coin_div: u64,
+    pub xp_div: u64,
+    pub max_xp: u64,
+    pub stage_6_colors: u32,
+    pub stage_7_colors: u32,
+}
+
+impl EndlessConfig {
+    /// Score needed to reach `stage + 1`.
+    pub fn stage_threshold(&self, stage: u32) -> u64 {
+        let s = stage as u64;
+        self.stage_base * s * (s + 1) / 2
+    }
+
+    pub fn gain_pct(&self, stage: u32) -> u64 {
+        100u64.saturating_sub(self.decay_pct * (stage.saturating_sub(1)) as u64).max(self.min_gain_pct)
+    }
+
+    pub fn colors_for(&self, stage: u32) -> usize {
+        if stage >= self.stage_7_colors {
+            7
+        } else if stage >= self.stage_6_colors {
+            6
+        } else {
+            5
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Achievement {
+    pub metric: u32,
+    pub threshold: u64,
+    pub reward: u64,
+}
 
 #[derive(Clone, Debug)]
 pub struct LevelSpec {
@@ -47,6 +97,8 @@ pub struct SealedConfig {
     pub xp_ranks: Vec<u64>,
     pub upgrades: Vec<UpgradeTrack>,
     pub themes: Vec<(u32, u64)>,
+    pub endless: EndlessConfig,
+    pub achievements: Vec<Achievement>,
 }
 
 impl SealedConfig {
@@ -76,7 +128,28 @@ impl SealedConfig {
             .collect();
         let up = unseal_u64_vec(vault::BLOB_UPGRADES, vault::BLOB_UPGRADES_TAG);
         let th = unseal_u64_vec(vault::BLOB_THEMES, vault::BLOB_THEMES_TAG);
+        let e = unseal_u64_vec(vault::BLOB_ENDLESS, vault::BLOB_ENDLESS_TAG);
+        let ach = unseal_u64_vec(vault::BLOB_ACHIEVEMENTS, vault::BLOB_ACHIEVEMENTS_TAG);
         Self {
+            endless: EndlessConfig {
+                start_ms: e[0],
+                max_ms: e[1],
+                per_match_ms: e[2],
+                per_extra_gem_ms: e[3],
+                special_ms: e[4],
+                joker_ms: e[5],
+                cascade_ms: e[6],
+                stage_base: e[7],
+                decay_pct: e[8],
+                min_gain_pct: e[9],
+                booster_time_ms: e[10],
+                coin_div: e[11],
+                xp_div: e[12],
+                max_xp: e[13],
+                stage_6_colors: e[14] as u32,
+                stage_7_colors: e[15] as u32,
+            },
+            achievements: ach.chunks(3).map(|a| Achievement { metric: a[0] as u32, threshold: a[1], reward: a[2] }).collect(),
             starting_coins: c[0],
             base_gem_score: c[1],
             line_bonus: c[2],

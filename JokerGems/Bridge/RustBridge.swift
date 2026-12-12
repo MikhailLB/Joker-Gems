@@ -88,6 +88,18 @@ final class RustBridge {
         return decode(SimulationDTO.self, takeString(jg_simulate_level(handle, UInt32(level), UInt32(runs))))
     }
 
+    /// Advances the endless timer; cheap call that does not persist the profile.
+    func tick(elapsedMs: Int) -> TickDTO? {
+        guard let handle else { return nil }
+        return decode(TickDTO.self, takeString(jg_endless_tick(handle, UInt64(max(0, elapsedMs)))))
+    }
+
+    func syncState() -> GameStateDTO? { act { jg_get_state_json($0) } }
+    func startEndless() -> GameStateDTO? {
+        let now = UInt64(max(0, Date().timeIntervalSince1970))
+        return act { jg_action_start_endless($0, now) }
+    }
+    func claimAchievement(_ id: Int) -> GameStateDTO? { act { jg_action_claim_achievement($0, UInt32(id)) } }
     func startLevel(_ n: Int) -> GameStateDTO? { act { jg_action_start_level($0, UInt32(max(0, n))) } }
     func quitLevel() -> GameStateDTO? { act { jg_action_quit_level($0) } }
     func swap(_ a: Int, _ b: Int) -> GameStateDTO? { act { jg_action_swap($0, UInt32(a), UInt32(b)) } }

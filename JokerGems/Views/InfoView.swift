@@ -136,6 +136,43 @@ struct OddsSection: View {
                     TableRow(cells: [loc.t("odds_score_cascade"), "×2, ×3, ×4…"])
                 }
             }
+            EndlessTablesPanel(e: t.endless)
+        }
+    }
+}
+
+struct EndlessTablesPanel: View {
+    @EnvironmentObject var loc: LocalizationManager
+    let e: EndlessTableDTO
+
+    private func sec(_ ms: Int) -> String { String(format: "%.1f s", Double(ms) / 1000) }
+
+    var body: some View {
+        Panel(padding: 12) {
+            VStack(spacing: 4) {
+                SectionTitle(text: loc.t("odds_endless_title"))
+                TableRow(cells: [loc.t("odds_col_action"), loc.t("odds_col_time")], header: true)
+                TableRow(cells: [loc.t("odds_endless_start"), sec(e.startMs)])
+                TableRow(cells: [loc.t("odds_endless_max"), sec(e.maxMs)])
+                TableRow(cells: [loc.t("odds_pattern_3"), "+" + sec(e.perMatchMs)])
+                TableRow(cells: [loc.t("odds_endless_extra_gem"), "+" + sec(e.perExtraGemMs)])
+                TableRow(cells: [loc.t("odds_endless_special"), "+" + sec(e.specialMs)])
+                TableRow(cells: [loc.t("odds_endless_joker"), "+" + sec(e.jokerMs)])
+                TableRow(cells: [loc.t("odds_endless_cascade"), "+" + sec(e.cascadeMs)])
+                TableRow(cells: [loc.t("odds_endless_booster"), "+" + sec(e.boosterMs)])
+                TableRow(cells: [loc.t("odds_endless_coins"), loc.tf("odds_endless_coins_fmt", e.coinDiv)])
+            }
+        }
+        Panel(padding: 12) {
+            VStack(spacing: 4) {
+                SectionTitle(text: loc.t("odds_endless_stages_title"))
+                TableRow(cells: [loc.t("result_stage"), loc.t("odds_col_score_from"), loc.t("levels_col_colors"), loc.t("odds_col_time_gain")], header: true)
+                ForEach(Array(e.stages.enumerated()), id: \.offset) { _, s in
+                    if s.count == 4 {
+                        TableRow(cells: ["\(s[0])", s[1].formatted(), "\(s[2])", "\(s[3])%"])
+                    }
+                }
+            }
         }
     }
 }

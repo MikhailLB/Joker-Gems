@@ -81,8 +81,24 @@ struct MainMenuView: View {
                 ImageButton(name: "btn_play", height: 74 * scale) { app.startLevel(app.nextLevelToPlay) }
                 OutlinedText(text: loc.tf("menu_level_fmt", app.nextLevelToPlay), size: 15 * scale)
             }
-            ImageButton(name: "btn_levels", height: 62 * scale) { app.go(.levels) }
-            HStack(spacing: 22 * scale) {
+            HStack(spacing: 12 * scale) {
+                ImageButton(name: "btn_levels", height: 58 * scale) { app.go(.levels) }
+                PillButton(title: loc.t("menu_endless"), icon: nil, height: 58 * scale) { app.startEndless() }
+                    .overlay(alignment: .top) {
+                        if let best = app.state?.stats.endlessBest, best > 0 {
+                            Text(loc.tf("menu_best_fmt", best.formatted()))
+                                .font(.system(size: 11 * scale, weight: .heavy, design: .rounded))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 6)
+                                .background(Capsule().fill(Color.jgPurpleDeep))
+                                .overlay(Capsule().stroke(Color.jgGold, lineWidth: 1))
+                                .offset(y: -9)
+                        }
+                    }
+            }
+            HStack(spacing: 18 * scale) {
+                RoundIconButton(systemName: "trophy.fill", size: 60 * scale,
+                                badge: (app.state?.achievementsReady ?? 0) > 0 ? "\(app.state?.achievementsReady ?? 0)" : nil) { app.go(.records) }
                 RoundIconButton(systemName: "cart.fill", size: 60 * scale) { app.go(.shop) }
                 RoundIconButton(systemName: "chart.bar.doc.horizontal.fill", size: 60 * scale) { app.go(.info) }
                 RoundIconButton(systemName: "gearshape.fill", size: 60 * scale) { app.go(.settings) }

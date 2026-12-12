@@ -109,6 +109,11 @@ struct LevelPreviewCard: View {
                     }
                 }
                 StarsRow(count: level.stars, size: 34)
+                if level.best > 0 {
+                    Text(loc.tf("game_best_fmt", level.best.formatted()))
+                        .font(.system(size: 14, weight: .heavy, design: .rounded))
+                        .foregroundColor(.jgGold)
+                }
                 OutlinedText(text: loc.t("game_goals"), size: 16)
                 HStack(spacing: 18) {
                     ForEach(Array(level.goals.enumerated()), id: \.offset) { _, g in

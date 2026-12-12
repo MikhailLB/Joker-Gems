@@ -136,7 +136,10 @@ fn ice_pattern(id: u32) -> u64 {
                 3 => row >= 5,                                                   // bottom three rows
                 4 => (row + col) % 2 == 0 && (1..=6).contains(&row) && (1..=6).contains(&col), // checker
                 5 => row == col || row + col == 7,                               // diagonal cross
-                _ => row == 2 || row == 5,                                       // twin bands
+                6 => row == 2 || row == 5,                                       // twin bands
+                7 => row == 0 || row == 7 || col == 0 || col == 7,               // outer ring
+                8 => row == 3 || row == 4 || col == 3 || col == 4,               // plus sign
+                _ => (row as i32 * 2 - 7).abs() + (col as i32 * 2 - 7).abs() <= 6, // diamond
             };
             if on {
                 mask |= 1u64 << (row * 8 + col);
@@ -211,7 +214,7 @@ fn main() {
     // [12] starting_boosters_each   [13] campaign_levels      [14] player_ranks
     // [15] upgrade_tiers            [16] special_spawn_bps    [17] cascade_safety_cap
     let core_consts: [u64; 18] = [
-        300, 20, 120, 160, 300, 500, 40, 150, 150, 120, 200, 5, 2, 30, 20, 20, 60, 40,
+        300, 20, 120, 160, 300, 500, 40, 150, 150, 120, 200, 5, 2, 60, 20, 20, 60, 40,
     ];
     write_blob(&mut f, "BLOB_CORE_CONSTS", 0x22B3_4401, &u64s_to_le(&core_consts), k_a, k_b, &sbox);
 
@@ -223,10 +226,50 @@ fn main() {
     let lucky_weights: [u32; 3] = [380, 380, 240];
     write_blob(&mut f, "BLOB_LUCKY_W", 0x33C4_5502, &u32s_to_le(&lucky_weights), k_a, k_b, &sbox);
 
-    // 4. 30 campaign levels, 12 u64 each:
+    // 4. 60 campaign levels, 12 u64 each:
     // [moves, color_mask, g1_kind, g1_count, g2_kind, g2_count, ice_mask, ice_layers, star1, star2, star3, reward]
-    // goal kind 0..7 = gem kind, 8 = ice, 255 = none
-    let mut levels: Vec<u64> = Vec::with_capacity(30 * 12);
+    // goal kind 0..7 = gem kind, 8 = ice, 9 = special gems created, 255 = none
+    let mut levels: Vec<u64> = Vec::with_capacity(60 * 12);
+    let mut levels_tail: Vec<u64> = Vec::with_capacity(30 * 12);
+    for lvl in 31u64..=60 {
+        let k = lvl - 30;
+        let double_ice = k >= 12 && k % 4 == 0;
+        let colors: u64 = if k % 3 == 0 && !double_ice { 7 } else { 6 };
+        let mut mask = 0u64;
+        let mut kinds = Vec::new();
+        for i in 0..colors {
+            let kind = (lvl * 5 + i) % 8;
+            mask |= 1 << kind;
+            kinds.push(kind);
+        }
+        let relief = if colors == 7 { 5 } else { 0 };
+        let ice_level = k % 2 == 0;
+        let pattern = ((k / 2 + 3) % 10) as u32;
+        let (ice_mask, ice_layers) = if ice_level {
+            (ice_pattern(pattern), if double_ice { 2 } else { 1 })
+        } else {
+            (0, 0)
+        };
+        let (g2_kind, g2_count) = if ice_level {
+            (8, ice_mask.count_ones() as u64)
+        } else if k % 4 == 1 {
+            (9, 3 + k / 10)
+        } else {
+            (kinds[1], 10 + k / 4 - relief / 2)
+        };
+        let moves = 24 + k / 6
+            + if colors == 7 { 4 } else { 0 }
+            + if ice_level { 5 } else { 0 }
+            + if ice_layers == 2 { 11 } else { 0 }
+            + if ice_level && (pattern == 5 || pattern == 7) { 5 } else { 0 }
+            + if ice_layers == 2 && colors == 7 { 4 } else { 0 }
+            + if g2_kind == 9 { 2 } else { 0 };
+        let star1 = 5_400 + k * 90;
+        levels_tail.extend_from_slice(&[
+            moves, mask, kinds[0], 16 + k / 2 - relief, g2_kind, g2_count, ice_mask, ice_layers,
+            star1, star1 * 15 / 10, star1 * 21 / 10, 40 + lvl * 12,
+        ]);
+    }
     for lvl in 1u64..=30 {
         let colors: u64 = if lvl <= 6 { 5 } else if lvl <= 21 { 6 } else { 7 };
         let mut mask = 0u64;
@@ -266,7 +309,38 @@ fn main() {
             moves, mask, g1_kind, g1_count, g2_kind, g2_count, ice_mask, ice_layers, star1, star2, star3, reward,
         ]);
     }
+    levels.extend_from_slice(&levels_tail);
     write_blob(&mut f, "BLOB_LEVELS", 0x44D5_6601, &u64s_to_le(&levels), k_a, k_b, &sbox);
+
+    // 4b. Endless (timed) mode:
+    // [0] start_ms [1] max_ms [2] per_match_ms [3] per_extra_gem_ms [4] special_made_ms
+    // [5] joker_made_ms [6] cascade_ms [7] stage_base_score [8] decay_pct_per_stage
+    // [9] min_gain_pct [10] booster_time_ms [11] coin_divisor [12] xp_divisor [13] max_xp
+    // [14] stage_for_6_colors [15] stage_for_7_colors
+    let endless: [u64; 16] = [60_000, 120_000, 900, 350, 1_200, 2_500, 400, 2_500, 6, 40, 10_000, 40, 120, 250, 3, 6];
+    write_blob(&mut f, "BLOB_ENDLESS", 0x44D5_6603, &u64s_to_le(&endless), k_a, k_b, &sbox);
+
+    // 4c. Achievements [metric, threshold, coin_reward]
+    // metrics: 0 levels_won 1 total_stars 2 gems 3 specials 4 jokers 5 ice 6 best_combo
+    // 7 endless_games 8 endless_best 9 endless_stage 10 rank 11 upgrade_tiers 12 themes 13 boosters_used
+    let achievements: [[u64; 3]; 33] = [
+        [0, 5, 100], [0, 20, 300], [0, 45, 800], [0, 60, 2_000],
+        [1, 30, 200], [1, 90, 600], [1, 180, 2_500],
+        [2, 1_000, 100], [2, 10_000, 500], [2, 50_000, 1_500],
+        [3, 25, 150], [3, 250, 600], [3, 1_000, 1_800],
+        [4, 5, 200], [4, 50, 1_000],
+        [5, 50, 150], [5, 500, 900],
+        [6, 4, 150], [6, 7, 700],
+        [7, 5, 150], [7, 25, 600],
+        [8, 10_000, 200], [8, 40_000, 800], [8, 100_000, 2_500],
+        [9, 5, 300], [9, 10, 1_500],
+        [10, 10, 800], [10, 20, 3_000],
+        [11, 15, 400], [11, 45, 2_000],
+        [12, 6, 2_000],
+        [13, 10, 150], [13, 50, 700],
+    ];
+    let flat: Vec<u64> = achievements.iter().flatten().copied().collect();
+    write_blob(&mut f, "BLOB_ACHIEVEMENTS", 0x44D5_6604, &u64s_to_le(&flat), k_a, k_b, &sbox);
 
     // 5. 20 player rank XP thresholds
     let xp_ranks: Vec<u64> = (0u64..20).map(|r| if r == 0 { 0 } else { 60 * r * r + 140 * r }).collect();

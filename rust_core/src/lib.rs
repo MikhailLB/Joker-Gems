@@ -103,6 +103,25 @@ pub extern "C" fn jg_action_start_level(engine: *mut JokerEngine, level: u32) ->
 }
 
 #[no_mangle]
+pub extern "C" fn jg_action_start_endless(engine: *mut JokerEngine, now_unix: u64) -> *mut c_char {
+    with_engine(engine, |e| e.start_endless(now_unix))
+}
+
+/// Lightweight timer update; returns `{time_left_ms, ended}`. Fetch full state when `ended` is true.
+#[no_mangle]
+pub extern "C" fn jg_endless_tick(engine: *mut JokerEngine, elapsed_ms: u64) -> *mut c_char {
+    let Some(eng) = (unsafe { engine.as_mut() }) else {
+        return into_c_str("{}".to_string());
+    };
+    into_c_str(eng.tick(elapsed_ms))
+}
+
+#[no_mangle]
+pub extern "C" fn jg_action_claim_achievement(engine: *mut JokerEngine, id: u32) -> *mut c_char {
+    with_engine(engine, |e| e.claim_achievement(id))
+}
+
+#[no_mangle]
 pub extern "C" fn jg_action_quit_level(engine: *mut JokerEngine) -> *mut c_char {
     with_engine(engine, |e| e.quit_level())
 }
@@ -193,17 +212,102 @@ mod tests {
     #[test]
     fn content_depth() {
         let eng = JokerEngine::new(None);
-        assert_eq!(eng.cfg.levels.len(), 30);
+        assert_eq!(eng.cfg.levels.len(), 60);
+        assert_eq!(eng.cfg.level_count, 60);
         assert_eq!(eng.cfg.xp_ranks.len(), 20);
         assert_eq!(eng.cfg.upgrades.len(), 3);
         assert_eq!(eng.cfg.upgrade_tiers, 20);
         assert_eq!(eng.cfg.themes.len(), 6);
+        assert!(eng.cfg.achievements.len() >= 30 && eng.cfg.achievements.len() <= 64);
         for l in &eng.cfg.levels {
             for &(k, c) in &l.goals {
                 assert!(c > 0);
-                assert!(k == 8 || l.colors.contains(&k), "goal kind outside palette on level {}", l.number);
+                assert!(k == 8 || k == 9 || l.colors.contains(&k), "goal kind outside palette on level {}", l.number);
             }
         }
+    }
+
+    #[test]
+    fn endless_timer_gain_and_records() {
+        let mut eng = JokerEngine::new(None);
+        eng.start_endless(1_800_000_000);
+        assert!(eng.events.ok);
+        let start = eng.session.as_ref().unwrap().endless.as_ref().unwrap().time_left_ms;
+        assert_eq!(start, eng.cfg.endless.start_ms);
+        let (a, b) = eng.hint().expect("endless board has a move");
+        eng.swap(a as u32, b as u32);
+        assert!(eng.events.ok);
+        assert!(eng.events.time_gain_ms > 0, "a match must add time");
+        let json = eng.to_state_json();
+        assert!(json.contains("\"mode\":\"endless\""));
+
+        let tick = eng.tick(5_000);
+        assert!(tick.contains("\"ended\":false"));
+        let mut guard = 0;
+        while eng.session.as_ref().unwrap().status == Status::Playing && guard < 1_000 {
+            guard += 1;
+            eng.tick(1_000);
+        }
+        assert!(eng.events.endless_over);
+        assert_eq!(eng.stats.endless_games, 1);
+        assert_eq!(eng.records.len(), 1);
+        assert_eq!(eng.events.record_rank, 1);
+        assert!(eng.session.as_ref().unwrap().score > 0);
+
+        let hex = eng.export_sealed_profile();
+        let back = JokerEngine::new(Some(&hex));
+        assert_eq!(back.records, eng.records);
+        assert_eq!(back.stats.endless_best, eng.stats.endless_best);
+    }
+
+    #[test]
+    fn quitting_endless_banks_the_record() {
+        let mut eng = JokerEngine::new(None);
+        eng.start_endless(1);
+        eng.quit_level();
+        assert!(eng.records.is_empty(), "empty run is not a record");
+        assert_eq!(eng.stats.endless_games, 0);
+        eng.start_endless(2);
+        let (a, b) = eng.hint().unwrap();
+        eng.swap(a as u32, b as u32);
+        let coins = eng.coins;
+        eng.quit_level();
+        assert_eq!(eng.records.len(), 1);
+        assert_eq!(eng.records[0].played_at, 2);
+        assert_eq!(eng.stats.endless_games, 1);
+        assert!(eng.coins >= coins);
+        assert!(eng.session.is_none());
+    }
+
+    #[test]
+    fn endless_stages_progress_for_greedy_bot() {
+        let eng = JokerEngine::new(None);
+        let mut stages = Vec::new();
+        for seed in 0..6 {
+            let (score, stage, moves) = crate::engine::simulate_endless(&eng.cfg, 99 + seed, 2_500);
+            println!("endless seed {}: score {} stage {} moves {}", seed, score, stage, moves);
+            stages.push(stage);
+        }
+        assert!(stages.iter().all(|&s| s >= 2), "bot should pass stage 1: {:?}", stages);
+        assert!(stages.iter().all(|&s| s < 40), "run must end eventually: {:?}", stages);
+    }
+
+    #[test]
+    fn achievements_claim_once() {
+        let mut eng = JokerEngine::new(None);
+        eng.claim_achievement(0);
+        assert_eq!(eng.events.error, "not_ready");
+        for i in 0..5 {
+            eng.best_stars[i] = 1;
+        }
+        let coins = eng.coins;
+        eng.claim_achievement(0);
+        assert!(eng.events.ok);
+        assert_eq!(eng.coins, coins + eng.cfg.achievements[0].reward);
+        eng.claim_achievement(0);
+        assert_eq!(eng.events.error, "claimed");
+        let back = JokerEngine::new(Some(&eng.export_sealed_profile()));
+        assert_eq!(back.achievements_claimed, 1);
     }
 
     #[test]
@@ -356,7 +460,7 @@ mod tests {
             assert!(eng.events.ok, "hint must be a legal swap");
         }
         let json = eng.to_state_json();
-        assert!(json.contains("\"session\":{\"level\":1"));
+        assert!(json.contains("\"session\":{\"mode\":\"campaign\",\"level\":1"));
         if eng.session.as_ref().unwrap().status == Status::Won {
             assert_eq!(eng.max_unlocked, 2);
             assert!(eng.coins > 300);
