@@ -122,6 +122,9 @@ final class BoardScene: SKScene {
     var inputEnabled = true
     var comboFormat = "Combo x%d"
     private(set) var isAnimating = false
+    private var lockToken = 0
+    private var playToken = 0
+    private var playing = false
 
     private let boardNode = SKNode()
     private let tileLayer = SKNode()
@@ -160,8 +163,13 @@ final class BoardScene: SKScene {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     override func didMove(to view: SKView) {
-        view.isMultipleTouchEnabled = false
         layoutBoard()
+    }
+
+    /// Unfreezes rendering after the app returns to the foreground.
+    func resume() {
+        view?.isPaused = false
+        isPaused = false
     }
 
     override func didChangeSize(_ oldSize: CGSize) {
@@ -224,7 +232,12 @@ final class BoardScene: SKScene {
     // MARK: - Board state
 
     func load(cells newCells: [BoardCell], theme: Int, intro: Bool) {
-        removeAction(forKey: "hint")
+        playToken += 1
+        playing = false
+        isAnimating = false
+        removeAllActions()
+        fxLayer.removeAllChildren()
+        resume()
         clearHint()
         clearSelection()
         cells = newCells
@@ -241,8 +254,18 @@ final class BoardScene: SKScene {
             let delay = Double(7 - i / 8) * 0.045 + Double(i % 8) * 0.012
             node.run(.sequence([.wait(forDuration: delay), .move(to: target, duration: 0.32).easeIn(), bounce()]))
         }
+        lockInput(for: 0.8)
+    }
+
+    /// Blocks touches for a short time on the wall clock, so a stalled scene can never lock input for good.
+    private func lockInput(for seconds: TimeInterval) {
+        lockToken += 1
+        let token = lockToken
         isAnimating = true
-        run(.wait(forDuration: 0.8)) { [weak self] in self?.isAnimating = false }
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
+            guard let self, self.lockToken == token, !self.playing else { return }
+            self.isAnimating = false
+        }
     }
 
     func setTheme(_ theme: Int) {
@@ -414,25 +437,40 @@ final class BoardScene: SKScene {
 
     func playInvalid(_ a: Int, _ b: Int) {
         guard let na = gems[a], let nb = gems[b] else { return }
-        isAnimating = true
+        lockInput(for: 0.28)
         let pa = position(of: a), pb = position(of: b)
         na.zPosition = 2
         na.run(.sequence([.move(to: pb, duration: 0.13), .move(to: pa, duration: 0.13)]))
-        nb.run(.sequence([.move(to: pa, duration: 0.13), .move(to: pb, duration: 0.13)])) { [weak self] in
+        nb.run(.sequence([.move(to: pa, duration: 0.13), .move(to: pb, duration: 0.13)])) {
             na.zPosition = 0
-            self?.isAnimating = false
         }
     }
 
+    /// Plays a resolved move. `completion` runs exactly once: when the animation ends, or after a
+    /// wall-clock timeout if the scene stalls (paused or detached view), snapping the board to `final`.
     func play(events: EventsDTO, final: [BoardCell], completion: @escaping () -> Void) {
         clearHint()
         clearSelection()
+        resume()
+        playToken += 1
+        let token = playToken
+        playing = true
         isAnimating = true
         let finish: () -> Void = { [weak self] in
-            guard let self else { return }
+            guard let self, self.playToken == token, self.playing else { return }
+            self.playing = false
             self.sync(final)
             self.isAnimating = false
             completion()
+        }
+        let timeout = min(20, 1.5 + Double(events.steps.count) * 1.4 + (events.shuffled ? 1 : 0))
+        DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { [weak self] in
+            guard let self, self.playToken == token, self.playing else { return }
+            self.removeAllActions()
+            self.fxLayer.removeAllChildren()
+            for node in self.gemLayer.children { node.removeAllActions() }
+            self.rebuildAfterStall(final)
+            finish()
         }
         let afterSwap: () -> Void = { [weak self] in
             self?.runSteps(events.steps, index: 0) {
@@ -563,6 +601,12 @@ final class BoardScene: SKScene {
             }
             self.run(.wait(forDuration: 0.26), completion: completion)
         }
+    }
+
+    private func rebuildAfterStall(_ final: [BoardCell]) {
+        guard final.count == 64 else { return }
+        cells = final
+        rebuildNodes()
     }
 
     /// Reconciles nodes with the authoritative board from Rust.
@@ -699,22 +743,64 @@ final class BoardScene: SKScene {
     }
 }
 
-struct BoardView: UIViewRepresentable {
-    let scene: BoardScene
-
-    func makeUIView(context: Context) -> SKView {
+/// Hosts the app-wide SKView. Presenting one scene in two SKViews (SwiftUI rebuilds the board on rotation
+/// or layout changes) leaves the scene frozen once the old view is torn down, so the view is re-parented instead.
+final class BoardHostView: UIView {
+    static let shared: SKView = {
         let view = SKView()
         view.allowsTransparency = true
         view.backgroundColor = .clear
         view.ignoresSiblingOrder = false
         view.preferredFramesPerSecond = 60
-        view.presentScene(scene)
+        view.isMultipleTouchEnabled = false
         return view
+    }()
+
+    let scene: BoardScene
+
+    init(scene: BoardScene) {
+        self.scene = scene
+        super.init(frame: .zero)
+        backgroundColor = .clear
     }
 
-    func updateUIView(_ view: SKView, context: Context) {
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard window != nil else { return }
+        attach()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if Self.shared.superview === self {
+            Self.shared.frame = bounds
+        }
+    }
+
+    func attach() {
+        let view = Self.shared
+        if view.superview !== self {
+            view.removeFromSuperview()
+            view.frame = bounds
+            view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            addSubview(view)
+        }
         if view.scene !== scene {
             view.presentScene(scene)
         }
+        view.isPaused = false
+        scene.isPaused = false
     }
+}
+
+struct BoardView: UIViewRepresentable {
+    let scene: BoardScene
+
+    func makeUIView(context: Context) -> BoardHostView {
+        BoardHostView(scene: scene)
+    }
+
+    func updateUIView(_ view: BoardHostView, context: Context) {}
 }

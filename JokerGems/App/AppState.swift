@@ -126,11 +126,21 @@ final class AppState: ObservableObject {
             try? await Task.sleep(nanoseconds: 1_200_000_000)
             self?.dismissTutorial()
             let started = Date()
-            let leaveAfter = ProcessInfo.processInfo.arguments.contains("-jgThenRecords") ? 8.0 : .infinity
+            var leaveAfter = ProcessInfo.processInfo.arguments.contains("-jgThenRecords") ? 8.0 : .infinity
+            var rotated = !ProcessInfo.processInfo.arguments.contains("-jgRotate")
             while let self, self.screen == .game {
+                if !rotated, Date().timeIntervalSince(started) > 3,
+                   let ws = UIApplication.shared.connectedScenes.first as? UIWindowScene {
+                    rotated = true
+                    ws.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight))
+                }
                 if Date().timeIntervalSince(started) > leaveAfter {
                     self.go(.records)
-                    return
+                    guard ProcessInfo.processInfo.arguments.contains("-jgReenter") else { return }
+                    leaveAfter = .infinity
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                    self.startLevel(1)
+                    continue
                 }
                 try? await Task.sleep(nanoseconds: 450_000_000)
                 if let result = self.result {
@@ -151,6 +161,7 @@ final class AppState: ObservableObject {
             hintTask?.cancel()
             timerTask?.cancel()
             stageBanner = nil
+            busy = false
             state = bridge.quitLevel()
             hud = nil
             result = nil
@@ -207,6 +218,7 @@ final class AppState: ObservableObject {
             return
         }
         hud = session
+        busy = false
         result = nil
         paused = false
         hammerArmed = false
@@ -357,8 +369,12 @@ final class AppState: ObservableObject {
             Task { [weak self] in
                 try? await Task.sleep(nanoseconds: 350_000_000)
                 guard let self else { return }
+                guard self.screen == .game else { return }
                 if info.won { self.sound.playWin() } else { self.sound.playLoss() }
-                withAnimation(.spring(response: 0.45, dampingFraction: 0.75)) { self.result = info }
+                withAnimation(.spring(response: 0.45, dampingFraction: 0.75)) {
+                    self.paused = false
+                    self.result = info
+                }
             }
         } else {
             if e.shuffled { showToast(loc.t("game_no_moves_shuffle")) }
@@ -454,6 +470,10 @@ final class AppState: ObservableObject {
         if screen == .game, hud?.isPlaying == true, result == nil {
             paused = true
         }
+    }
+
+    func appBecameActive() {
+        scene.resume()
     }
 
     // MARK: - Shop & settings

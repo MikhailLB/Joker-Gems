@@ -20,7 +20,7 @@ struct GameView: View {
                         .allowsHitTesting(false)
                         .zIndex(4)
                 }
-                if app.paused {
+                if app.paused, app.result == nil {
                     PauseOverlay().transition(.opacity).zIndex(5)
                 }
                 if let result = app.result {

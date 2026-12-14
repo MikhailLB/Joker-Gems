@@ -55,7 +55,7 @@ struct RootView: View {
         }
         .onChange(of: loc.language) { _ in app.languageChanged() }
         .onChange(of: scenePhase) { phase in
-            if phase != .active { app.appBecameInactive() }
+            if phase == .active { app.appBecameActive() } else { app.appBecameInactive() }
         }
     }
 }
