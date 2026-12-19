@@ -37,7 +37,9 @@ final class AppState: ObservableObject {
     @Published var result: ResultInfo? {
         didSet { refreshInput() }
     }
-    @Published var showTutorial = false {
+    @Published var showTutorial = false
+    /// Set by the overlay itself, so the board is only locked while the tutorial is really on screen.
+    var tutorialVisible = false {
         didSet { refreshInput() }
     }
     @Published var toast: String?
@@ -104,6 +106,12 @@ final class AppState: ObservableObject {
             }
             return
         }
+        if args.contains("-jgTapPlay") {
+            withAnimation(.easeInOut(duration: 0.35)) { screen = .menu }
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            startLevel(nextLevelToPlay)
+            return
+        }
         if args.contains("-jgEndless") {
             startEndless()
             if args.contains("-jgAutoplay") {
@@ -162,6 +170,7 @@ final class AppState: ObservableObject {
             timerTask?.cancel()
             stageBanner = nil
             busy = false
+            showTutorial = false
             state = bridge.quitLevel()
             hud = nil
             result = nil
@@ -230,7 +239,12 @@ final class AppState: ObservableObject {
         }
         withAnimation(.easeInOut(duration: 0.25)) { screen = .game }
         if !s.tutorialSeen {
-            showTutorial = true
+            // Inserted after the screen transition: an overlay added mid-transition may never render.
+            Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                guard let self, self.screen == .game, self.state?.tutorialSeen == false else { return }
+                self.showTutorial = true
+            }
         }
         scheduleHint()
         if session.isEndless {
@@ -249,7 +263,7 @@ final class AppState: ObservableObject {
 
     private var timerRunning: Bool {
         screen == .game && hud?.isEndless == true && hud?.isPlaying == true
-            && !paused && !showTutorial && !busy && result == nil
+            && !paused && !tutorialVisible && !busy && result == nil
     }
 
     private func runTimer() {
@@ -297,7 +311,7 @@ final class AppState: ObservableObject {
     }
 
     private func refreshInput() {
-        scene.inputEnabled = !paused && result == nil && !showTutorial && !busy
+        scene.inputEnabled = !paused && result == nil && !tutorialVisible && !busy
     }
 
     private func swap(_ a: Int, _ b: Int) {

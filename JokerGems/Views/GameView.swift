@@ -27,7 +27,10 @@ struct GameView: View {
                     ResultOverlay(info: result).transition(.opacity).zIndex(6)
                 }
                 if app.showTutorial {
-                    TutorialOverlay().transition(.opacity).zIndex(7)
+                    TutorialOverlay()
+                        .zIndex(7)
+                        .onAppear { app.tutorialVisible = true }
+                        .onDisappear { app.tutorialVisible = false }
                 }
             }
         }
@@ -562,7 +565,7 @@ struct TutorialOverlay: View {
                                 }
                             }
                         }
-                        .frame(maxHeight: landscape ? geo.size.height * 0.6 : 400)
+                        .frame(maxHeight: geo.size.height * (landscape ? 0.6 : 0.68))
                         PillButton(title: loc.t("tutorial_ok"), height: 48) {
                             if app.state?.tutorialSeen == true {
                                 app.showTutorial = false
